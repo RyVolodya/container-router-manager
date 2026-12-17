@@ -186,6 +186,7 @@ export type WireGuardStatus={defaultWanInterface:string|null;defaultWanInterface
   name:string;
   address:string;
   ipv6Address:string|null;
+  routingMode?:"static"|"dynamic";
   addresses:string[];
   listenPort:number;
   mtu:number;

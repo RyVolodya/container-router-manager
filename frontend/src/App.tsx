@@ -1572,6 +1572,7 @@ function WireGuardPage({topology}:{topology:Topology|null}){
   const [ipv6Address,setIpv6Address]=useState('');
   const [listenPort,setListenPort]=useState('51820');
   const [interfaceMtu,setInterfaceMtu]=useState('1420');
+  const [routingMode,setRoutingMode]=useState<'static'|'dynamic'>('static');
   const [editingInterfaceName,setEditingInterfaceName]=useState('');
   const [selected,setSelected]=useState('');
   const [peerName,setPeerName]=useState('Laptop');
@@ -1672,7 +1673,7 @@ function WireGuardPage({topology}:{topology:Topology|null}){
     setIpv6Enabled(false);
     setIpv6Address('');
     setListenPort('51820');
-    setInterfaceMtu('1420');
+    setInterfaceMtu('1420');setRoutingMode('static');
     setShowCreateInterface(true);
   }
   function openEditInterface(i:any){
@@ -1682,7 +1683,7 @@ function WireGuardPage({topology}:{topology:Topology|null}){
     setIpv6Enabled(Boolean(i.ipv6Address));
     setIpv6Address(i.ipv6Address||autoWgIpv6Gateway(i.address||'10.8.0.1/24'));
     setListenPort(String(i.listenPort||51820));
-    setInterfaceMtu(String(i.mtu||1420));
+    setInterfaceMtu(String(i.mtu||1420));setRoutingMode(i.routingMode??'static');
     setShowCreateInterface(true);
   }
   function closeInterfaceForm(){
@@ -1699,7 +1700,7 @@ function WireGuardPage({topology}:{topology:Topology|null}){
   }
   async function createIface(){
     try{
-      const body={name,address:address.trim()||undefined,ipv6Enabled,ipv6Address:ipv6Enabled?(ipv6Address.trim()||autoWgIpv6Gateway(address)):undefined,listenPort:Number(listenPort),mtu:Number(interfaceMtu||1420)};
+      const body={name,routingMode,address:address.trim()||undefined,ipv6Enabled,ipv6Address:ipv6Enabled?(ipv6Address.trim()||autoWgIpv6Gateway(address)):undefined,listenPort:Number(listenPort),mtu:Number(interfaceMtu||1420)};
       if(editingInterfaceName) await updateWgInterface(editingInterfaceName,body);
       else await createWgInterface(body);
       closeInterfaceForm();
@@ -1768,11 +1769,11 @@ function WireGuardPage({topology}:{topology:Topology|null}){
     {error&&<div className="error-banner"><KeyRound size={18}/><div><strong>WireGuard error</strong><span>{error}</span></div></div>}
     <div className="panel"><div className="wg-panel-action-head"><PanelTitle title="Import WireGuard configuration" subtitle="Create an independent interface from wg-quick .conf, or import a peer into the selected interface"/></div><div className="wg-peer-actions"><button className="btn secondary" onClick={()=>{setImportMode("interface");setImportName("wg-import");setImportConfig("")}}>Import full .conf (new interface)</button><button className="btn secondary" disabled={!iface} onClick={()=>{setImportMode("peer");setImportName("Imported peer");setImportConfig("")}}>Import peer into {selected||"selected interface"}</button></div>
     {importMode&&<div className="wg-import-form"><label><span>{importMode==="interface"?"New interface name":"Peer name"}</span><input value={importName} onChange={e=>setImportName(e.target.value)}/></label><label><span>WireGuard configuration (.conf)</span><input type="file" accept=".conf,text/plain" onChange={async e=>{const file=e.target.files?.[0];if(file){if(file.size>65536){setError("Configuration file exceeds 64 KiB");return}setImportConfig(await file.text())}}}/><textarea rows={9} value={importConfig} onChange={e=>setImportConfig(e.target.value)} placeholder={importMode==="interface"?"[Interface]\nPrivateKey = ...\nAddress = ...\n[Peer]\nPublicKey = ...\nAllowedIPs = ...":"[Peer]\nPublicKey = ...\nAllowedIPs = ...\nEndpoint = vpn.example.com:51820"}/></label><small>Private keys are sensitive. Full imports create a separate interface; peer imports never replace the local private key. PostUp/PostDown scripts and preshared keys are rejected.</small><div className="wg-peer-actions"><button className="btn primary" onClick={submitImport}>Apply import</button><button className="btn secondary" onClick={()=>{setImportMode(null);setImportConfig("")}}>Cancel</button></div></div>}</div>
-    {showCreateInterface&&<div className="panel wg-create-interface-panel"><div className="wg-panel-action-head"><PanelTitle title={editingInterfaceName?"Edit WireGuard interface":"Create WireGuard interface"} subtitle="Native Linux WireGuard with optional IPv6 dual-stack"/><button className="btn secondary" onClick={closeInterfaceForm}>Close</button></div><div className="route-builder wg-interface-builder wg-interface-builder-dual"><label><span>Name</span><input disabled={Boolean(editingInterfaceName)} value={name} onChange={e=>setName(e.target.value)}/></label><label><span>IPv4 gateway</span><input value={address} onChange={e=>setAddress(e.target.value)} placeholder="10.8.0.1/24"/></label><label className="wg-ipv6-toggle"><span>IPv6</span><div className="wg-ipv6-check"><input type="checkbox" checked={ipv6Enabled} onChange={e=>setIpv6Enabled(e.target.checked)}/><strong>Enable IPv6</strong></div></label>{ipv6Enabled&&<label><span>IPv6 gateway</span><input value={ipv6Address} onChange={e=>setIpv6Address(e.target.value)} placeholder="fd42:8::1/64"/></label>}<label><span>Listen port</span><input value={listenPort} onChange={e=>setListenPort(e.target.value.replace(/\D/g,''))}/></label><label><span>MTU</span><input value={interfaceMtu} onChange={e=>setInterfaceMtu(e.target.value.replace(/\D/g,''))} placeholder="1420"/></label><button className="btn primary" onClick={createIface}>{editingInterfaceName?"Save interface":"Create interface"}</button></div></div>}
+    {showCreateInterface&&<div className="panel wg-create-interface-panel"><div className="wg-panel-action-head"><PanelTitle title={editingInterfaceName?"Edit WireGuard interface":"Create WireGuard interface"} subtitle="Native Linux WireGuard with optional IPv6 dual-stack"/><button className="btn secondary" onClick={closeInterfaceForm}>Close</button></div><div className="route-builder wg-interface-builder wg-interface-builder-dual"><label><span>Name</span><input disabled={Boolean(editingInterfaceName)} value={name} onChange={e=>setName(e.target.value)}/></label><label><span>Routing Mode</span><select value={routingMode} onChange={e=>setRoutingMode(e.target.value as 'static'|'dynamic')}><option value="static">Static Routing</option><option value="dynamic">Dynamic Routing (external routing)</option></select><small>Dynamic: one peer; no automatic routes from AllowedIPs. OSPF/BGP not yet included.</small></label><label><span>IPv4 gateway</span><input value={address} onChange={e=>setAddress(e.target.value)} placeholder="10.8.0.1/24"/></label><label className="wg-ipv6-toggle"><span>IPv6</span><div className="wg-ipv6-check"><input type="checkbox" checked={ipv6Enabled} onChange={e=>setIpv6Enabled(e.target.checked)}/><strong>Enable IPv6</strong></div></label>{ipv6Enabled&&<label><span>IPv6 gateway</span><input value={ipv6Address} onChange={e=>setIpv6Address(e.target.value)} placeholder="fd42:8::1/64"/></label>}<label><span>Listen port</span><input value={listenPort} onChange={e=>setListenPort(e.target.value.replace(/\D/g,''))}/></label><label><span>MTU</span><input value={interfaceMtu} onChange={e=>setInterfaceMtu(e.target.value.replace(/\D/g,''))} placeholder="1420"/></label><button className="btn primary" onClick={createIface}>{editingInterfaceName?"Save interface":"Create interface"}</button></div></div>}
     <div className="wg-layout"><div className="panel"><PanelTitle title="Interfaces" subtitle="Configured by DRM"/>{(status?.interfaces??[]).map(i=>
       <div className={selected===i.name?'wg-interface-card active':'wg-interface-card'} key={i.name}>
         <button className="wg-interface-select" onClick={()=>{setSelected(i.name);setEndpointPortTouched(false);setConfig('');setQrSvg('')}}>
-          <div><strong>{i.name}</strong><span>{[i.address,i.ipv6Address].filter(Boolean).join(' · ')} · UDP {i.listenPort}</span></div><code>{i.peers.length} peers</code>
+          <div><strong>{i.name}</strong><span>{[i.address,i.ipv6Address].filter(Boolean).join(' · ')} · UDP {i.listenPort}</span></div><code>{i.peers.length} peers · {i.routingMode??"static"}</code>
         </button>
         <button className="wg-interface-edit" title={`Edit ${i.name}`} onClick={()=>openEditInterface(i)}><Pencil size={15}/></button>
         <button className="wg-interface-delete" title={`Delete ${i.name}`} onClick={()=>deleteInterface(i.name)}><Trash2 size={15}/></button>

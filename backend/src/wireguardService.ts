@@ -43,6 +43,7 @@ type WgAccessPolicy={
 
 type WgInterface={
   name:string;
+  routingMode?:"static"|"dynamic";
   address?:string; // legacy v0.9.0 field
   ipv6Address?:string;
   addresses?:string[];
@@ -97,7 +98,7 @@ function normalizeInterface(item:WgInterface){
     ...(item.address?[item.address]:[]),
     ...(item.ipv6Address?[item.ipv6Address]:[])
   ]);
-  return {...item,addresses};
+  return {...item,addresses,routingMode:item.routingMode??"static"};
 }
 async function load():Promise<WgState>{
   await mkdir(wgDir,{recursive:true});
@@ -137,15 +138,18 @@ function cidrRange(cidr:string):{family:4|6;start:bigint;end:bigint}{
 }
 function cidrOverlaps(a:string,b:string){const A=cidrRange(a),B=cidrRange(b);return A.family===B.family && A.start<=B.end && B.start<=A.end;}
 function validatePeerOverlap(item:WgInterface,candidate:Peer,excludeId?:string){
+  if(item.routingMode==="dynamic" && item.peers.some(p=>p.id!==excludeId)) throw new Error("Dynamic routing requires a dedicated interface with one peer");
   const cand=computedServerAllowedIps(candidate); cand.forEach(validateCidr);
   for(const other of item.peers){if(other.id===excludeId || !peerEnabled(other))continue; for(const a of cand)for(const b of computedServerAllowedIps(other)){if(cidrOverlaps(a,b))throw new Error(`AllowedIPs overlap: ${a} conflicts with peer ${other.name} (${b})`);}}
 }
 async function removePeerRoutes(item:WgInterface,networks:string[]){
+  if(item.routingMode==="dynamic") return;
   for(const cidr of networks){
     try{await run('ip',[cidrFamily(cidr)===6?'-6':'-4','route','del',cidr,'dev',item.name]);}catch{}
   }
 }
 async function syncPeerRoutes(item:WgInterface){
+  if(item.routingMode==="dynamic") return;
   // Remove only routes previously managed by site-to-site peers in current state, then recreate enabled ones.
   // Route ownership is identified by destination+wg interface. Errors on missing routes are harmless.
   for(const peer of item.peers){
@@ -337,6 +341,7 @@ function endpointParts(peer:Peer){
 
 async function applyInterface(item:WgInterface){
   validName(item.name);
+  if(item.routingMode==="dynamic" && item.peers.length>1) throw new Error("Dynamic routing requires one peer per interface");
   const normalized=normalizeInterface(item);
   if(!normalized.addresses?.length) throw new Error("At least one WireGuard interface address is required");
   normalized.addresses.forEach(validateCidr);
@@ -395,7 +400,7 @@ export async function getWireGuardStatus(){
     hostInterfaces:hints.interfaces,
     interfaces:state.interfaces.map(raw=>{
       const i=normalizeInterface(raw); const v4=i.addresses!.find(a=>cidrFamily(a)===4); const v6=i.addresses!.find(a=>cidrFamily(a)===6);
-      return{name:i.name,address:v4??i.addresses![0]??"",ipv6Address:v6??null,addresses:i.addresses,listenPort:i.listenPort,mtu:i.mtu,publicKey:i.publicKey,imported:i.imported===true,
+      return{name:i.name,routingMode:i.routingMode,address:v4??i.addresses![0]??"",ipv6Address:v6??null,addresses:i.addresses,listenPort:i.listenPort,mtu:i.mtu,publicKey:i.publicKey,imported:i.imported===true,
         accessPolicy:i.accessPolicy??{enabled:false,dockerCidrs:[],lanCidrs:[],internet:false,nat:false,wanInterface:hints.defaultWanInterface,internet6:false,nat66:false,wanInterface6:hints.defaultWanInterface6},
         peers:i.peers.map(p=>({...p,mode:peerMode(p),enabled:peerEnabled(p),remoteNetworks:peerRemoteNetworks(p),serverAllowedIps:computedServerAllowedIps(p),...endpointParts(p),privateKey:undefined,hasClientConfig:Boolean(p.privateKey),imported:p.imported===true,runtime:runtimePeers.get(i.name)?.get(p.publicKey)??emptyPeerRuntime()}))};
     })
@@ -413,8 +418,9 @@ function parseWgQuick(text:string){
     if(!current)throw new Error("WireGuard configuration must start with [Interface] or [Peer]");
     const pos=clean.indexOf("=");if(pos<1)throw new Error("Invalid WireGuard configuration line");
     const key=clean.slice(0,pos).trim().toLowerCase();const value=clean.slice(pos+1).trim();
-    if(["preup","postup","predown","postdown","saveconfig","table"].includes(key))throw new Error(`Unsupported WireGuard directive: ${key}`);
-    if(!["privatekey","address","listenport","mtu","dns","publickey","presharedkey","allowedips","endpoint","persistentkeepalive"].includes(key))throw new Error(`Unsupported WireGuard directive: ${key}`);
+    if(["preup","postup","predown","postdown","saveconfig"].includes(key))throw new Error(`Unsupported WireGuard directive: ${key}`);
+    if(!["privatekey","address","listenport","mtu","dns","publickey","presharedkey","allowedips","endpoint","persistentkeepalive","table"].includes(key))throw new Error(`Unsupported WireGuard directive: ${key}`);
+    if(key==="table" && (current!==iface || value.toLowerCase()!=="off"))throw new Error("Only Table = off is supported");
     if(current[key]!==undefined)throw new Error(`Duplicate WireGuard directive: ${key}`);
     current[key]=value;
   }
@@ -450,7 +456,7 @@ export async function importWireGuardInterface(input:any){
   if(!Number.isInteger(mtu)||mtu<576||mtu>9000)throw new Error("Invalid MTU");
   const peers=parsed.peers.map(importedPeer);
   if(new Set(peers.map(x=>x.publicKey)).size!==peers.length)throw new Error("Duplicate peer PublicKey");
-  const item:WgInterface={name,address:addresses.find(x=>cidrFamily(x)===4),ipv6Address:addresses.find(x=>cidrFamily(x)===6),addresses,listenPort,mtu,privateKey,publicKey,imported:true,peers,accessPolicy:{enabled:false,dockerCidrs:[],lanCidrs:[],internet:false,nat:false}};
+  const item:WgInterface={name,routingMode:parsed.iface.table?"dynamic":"static",address:addresses.find(x=>cidrFamily(x)===4),ipv6Address:addresses.find(x=>cidrFamily(x)===6),addresses,listenPort,mtu,privateKey,publicKey,imported:true,peers,accessPolicy:{enabled:false,dockerCidrs:[],lanCidrs:[],internet:false,nat:false}};
   for(const peer of peers)validatePeerOverlap(item,peer,peer.id);
   const state=await load();if(state.interfaces.some(i=>i.name===name))throw new Error("Interface already managed by DRM");
   try{await run("ip",["link","show","dev",name]);throw new Error("Interface already exists on host");}catch(e){if(e instanceof Error&&e.message==="Interface already exists on host")throw e;}
@@ -466,6 +472,11 @@ export async function importWireGuardPeer(iface:string,input:any){
   return addWireGuardPeer(iface,{name:String(input.name||peer.name),imported:true,mode:"remote-access",publicKey:peer.publicKey,serverAllowedIps:peer.serverAllowedIps,endpointHost:peer.endpointHost,endpointPort:peer.endpointPort,persistentKeepalive:peer.persistentKeepalive});
 }
 
+function parseRoutingMode(value:unknown):"static"|"dynamic" {
+  if(value===undefined || value==="static") return "static";
+  if(value==="dynamic") return "dynamic";
+  throw new Error("Invalid routing mode");
+}
 export async function createWireGuardInterface(input:any){
   const name=String(input.name||"wg0"); validName(name); const state=await load(); if(state.interfaces.some(i=>i.name===name))throw new Error("Interface already exists");
   const ipv4Address=input.address?String(input.address).trim():"";
@@ -474,7 +485,7 @@ export async function createWireGuardInterface(input:any){
   const addresses=uniq([...(ipv4Address?[ipv4Address]:[]),...(generatedIpv6?[generatedIpv6]:[]),...((input.addresses??[]) as any[]).map(String).map(x=>x.trim())]).filter(Boolean);
   if(!addresses.length)throw new Error("At least one IPv4 or IPv6 address is required"); addresses.forEach(validateCidr);
   const keys=await genKeyPair();
-  const item:WgInterface={name,address:addresses.find(a=>cidrFamily(a)===4),ipv6Address:addresses.find(a=>cidrFamily(a)===6),addresses,listenPort:Number(input.listenPort||51820),mtu:Number(input.mtu||1420),privateKey:keys.privateKey,publicKey:keys.publicKey,peers:[],accessPolicy:{enabled:false,dockerCidrs:[],lanCidrs:[],internet:false,nat:false,internet6:Boolean(generatedIpv6),nat66:Boolean(generatedIpv6)}};
+  const item:WgInterface={name,routingMode:parseRoutingMode(input.routingMode),address:addresses.find(a=>cidrFamily(a)===4),ipv6Address:addresses.find(a=>cidrFamily(a)===6),addresses,listenPort:Number(input.listenPort||51820),mtu:Number(input.mtu||1420),privateKey:keys.privateKey,publicKey:keys.publicKey,peers:[],accessPolicy:{enabled:false,dockerCidrs:[],lanCidrs:[],internet:false,nat:false,internet6:Boolean(generatedIpv6),nat66:Boolean(generatedIpv6)}};
   await applyInterface(item); state.interfaces.push(item); await save(state); return{name:item.name,publicKey:item.publicKey};
 }
 
@@ -506,6 +517,9 @@ export async function updateWireGuardInterface(iface:string,input:any){
   const mtu=input.mtu!==undefined?Number(input.mtu):item.mtu;
   if(!Number.isInteger(mtu)||mtu<576||mtu>9000) throw new Error("MTU must be 576..9000");
 
+  const routingMode=parseRoutingMode(input.routingMode??item.routingMode);
+  if(routingMode!==item.routingMode && item.peers.length) throw new Error("Remove peers before changing routing mode, or create a dedicated interface");
+  item.routingMode=routingMode;
   item.address=ipv4Address;
   item.ipv6Address=ipv6Enabled?ipv6Address:undefined;
   item.addresses=uniq([ipv4Address,...(ipv6Enabled?[ipv6Address]:[])]);
@@ -636,6 +650,7 @@ export async function updateWireGuardPeer(iface:string,id:string,input:any){
 
 export async function setWireGuardPeerEnabled(iface:string,id:string,enabled:boolean){
   const state=await load(); const item=state.interfaces.find(i=>i.name===iface); if(!item)throw new Error("Interface not found"); const peer=item.peers.find(p=>p.id===id); if(!peer)throw new Error("Peer not found");
+  validatePeerOverlap(item,{...peer,enabled},id);
   peer.enabled=enabled; if(!enabled){try{await run("wg",["set",iface,"peer",peer.publicKey,"remove"]);}catch{}}
   await applyInterface(item); await save(state); await applyAccessPolicies(state); return getWireGuardStatus();
 }
@@ -674,6 +689,7 @@ export async function getWireGuardInterfaceConfig(iface:string){
   if(!item)throw new Error("Interface not found");
   const addresses=normalizeInterface(item).addresses??[];
   const lines=["[Interface]",`PrivateKey = ${item.privateKey}`,`Address = ${addresses.join(", ")}`,`ListenPort = ${item.listenPort}`,`MTU = ${item.mtu}`];
+  if(item.routingMode==="dynamic") lines.push("Table = off");
   for(const peer of item.peers.filter(peerEnabled)){
     lines.push("", "[Peer]",`PublicKey = ${peer.publicKey}`,`AllowedIPs = ${computedServerAllowedIps(peer).join(", ")}`);
     const endpoint=endpointString(peer);if(endpoint)lines.push(`Endpoint = ${endpoint}`);

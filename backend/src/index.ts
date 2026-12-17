@@ -4,7 +4,7 @@ import { rateLimit } from "express-rate-limit";
 import { authenticate, adminResetPassword, changeOwnPassword, createUser, deleteUser, destroySession, getSession, initializeAuth, listUsers, secureCompare, updateUserRole } from "./authService.js";
 import { getContainerNetworkStats, getDockerInfo, getTopology, listContainers, listNetworks } from "./dockerService.js";
 import { addManagedRoute, deleteManagedRoute, getRoutingStatus, restoreManagedRoutes, setIpForward, setIpForward6, updateManagedRoute } from "./routingService.js";
-import { addWireGuardPeer, createWireGuardInterface, updateWireGuardInterface, deleteWireGuardInterface, deleteWireGuardPeer, getClientConfig, getClientConfigQrSvg, getWireGuardStatus, restoreWireGuard, setWireGuardAccessPolicy, configureWireGuardIpv6, updateWireGuardPeer, setWireGuardPeerEnabled } from "./wireguardService.js";
+import { addWireGuardPeer, importWireGuardPeer, importWireGuardInterface, createWireGuardInterface, updateWireGuardInterface, deleteWireGuardInterface, deleteWireGuardPeer, getClientConfig, getClientConfigQrSvg, getWireGuardInterfaceConfig, getWireGuardStatus, restoreWireGuard, setWireGuardAccessPolicy, configureWireGuardIpv6, updateWireGuardPeer, setWireGuardPeerEnabled } from "./wireguardService.js";
 import { addFirewallRule, addHostInputRule, addPublishedPortRule, addContainerAccessRule, updateContainerAccessRule, deleteContainerAccessRule, reorderContainerAccessRules, reorderFirewallNetworkRules, reorderPublishedPortRules, reorderHostInputRules, applyFirewall, deleteFirewallRule, deleteHostInputRule, deletePublishedPortRule, updatePublishedPortRule, disableFirewall, getFirewallStatus, rollbackFirewall, refreshDynamicFirewallRules, startDynamicFirewallReconciler } from "./firewallService.js";
 import { getUpdateStatus } from "./updateService.js";
 import { createDockerNetwork, deleteDockerNetwork, suggestBridgeSubnet, getContainerNetworkIpInfo, connectContainerNetwork, disconnectContainerNetwork, changeContainerNetworkIpv4, getDockerNetworkParents } from "./networkService.js";
@@ -29,7 +29,7 @@ app.use(helmet({ crossOriginResourcePolicy: false }));
 app.use(express.json({ limit: "64kb" }));
 
 app.get("/health", (_req, res) => {
-  res.json({ status: "ok", service: "docker-router-manager", version: "0.18.2" });
+  res.json({ status: "ok", service: "docker-router-manager", version: "0.18.5" });
 });
 
 
@@ -478,6 +478,9 @@ app.put('/api/nat/rules/:id', async (req,res)=>{try{res.json(await updateNatRule
 app.delete('/api/nat/rules/:id', async (req,res)=>{try{await deleteNatRule(paramString(req.params.id));res.status(204).end()}catch(e){res.status(404).json({message:e instanceof Error?e.message:String(e)})}});
 
 app.get('/api/wireguard/status', async (_req,res)=>{try{res.json(await getWireGuardStatus())}catch(e){res.status(500).json({message:e instanceof Error?e.message:String(e)})}});
+app.get('/api/wireguard/interfaces/:name/export', requireRole('administrator'), async (req,res)=>{try{res.set('Cache-Control','no-store');res.set('Content-Disposition',`attachment; filename="${paramString(req.params.name).replace(/[^a-zA-Z0-9_.-]/g,'-')}.conf"`);res.type('text/plain').send(await getWireGuardInterfaceConfig(paramString(req.params.name)))}catch(e){res.status(400).json({message:e instanceof Error?e.message:String(e)})}});
+app.post('/api/wireguard/import', async (req,res)=>{try{res.status(201).json(await importWireGuardInterface(req.body))}catch(e){res.status(400).json({message:e instanceof Error?e.message:String(e)})}});
+app.post('/api/wireguard/interfaces/:name/import-peer', async (req,res)=>{try{res.status(201).json(await importWireGuardPeer(paramString(req.params.name),req.body))}catch(e){res.status(400).json({message:e instanceof Error?e.message:String(e)})}});
 app.post('/api/wireguard/interfaces', async (req,res)=>{try{res.status(201).json(await createWireGuardInterface(req.body))}catch(e){res.status(400).json({message:e instanceof Error?e.message:String(e)})}});
 app.put('/api/wireguard/interfaces/:name', async (req,res)=>{try{res.json(await updateWireGuardInterface(paramString(req.params.name),req.body))}catch(e){res.status(400).json({message:e instanceof Error?e.message:String(e)})}});
 app.delete('/api/wireguard/interfaces/:name', async (req,res)=>{try{await deleteWireGuardInterface(paramString(req.params.name));res.status(204).end()}catch(e){res.status(404).json({message:e instanceof Error?e.message:String(e)})}});

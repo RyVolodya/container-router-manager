@@ -14,7 +14,9 @@ const configPath=`${dataDir}/host-interfaces.json`;
 const pendingPath=`${dataDir}/host-interface-pending.json`;
 const dhcpScriptPath=`${dataDir}/drm-udhcpc.sh`;
 const agentSocket=process.env.DRM_NETWORK_AGENT_SOCKET??"/run/drm-network-agent/agent.sock";
-const rollbackMs=Math.max(15000,Number(process.env.DRM_INTERFACE_ROLLBACK_MS??60000));
+// Safe Apply deadline is fixed at 90 seconds in both backend and host agent.
+// Do not allow a stale deployment environment variable to shorten it to 60 seconds.
+const rollbackMs=90000;
 
 type InterfaceMode="dhcp"|"static";
 type Ipv6Config={dns:string[];enabled:boolean;mode:"static"|"auto";address:string|null;gateway:string|null;metric:number|null;slaac:boolean;dhcpv6:boolean;addDefaultRoute:boolean};
@@ -192,7 +194,7 @@ export async function applyHostInterfaceChange(input:any){
    }
    const token=randomUUID();
    await networkAgent("apply",{interface:desired.name,config:desired.ipv6,token});
-   pending={family,token,interfaceName:desired.name,previousManaged,snapshot:snap,desired,createdAt:new Date().toISOString(),expiresAt:new Date(Date.now()+60000).toISOString()};
+   pending={family,token,interfaceName:desired.name,previousManaged,snapshot:snap,desired,createdAt:new Date().toISOString(),expiresAt:new Date(Date.now()+rollbackMs).toISOString()};
    await writeFile(pendingPath,JSON.stringify(pending),"utf8");
  } else {
    desired.ipv6=previousManaged?.ipv6??null;

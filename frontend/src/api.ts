@@ -49,6 +49,8 @@ function mutationSuccessMessage(url:string,method:string){
   if(url==="/api/nat/rules" && method==="POST") return "NAT rule added";
   if(url.startsWith("/api/nat/rules/") && method==="PUT") return "NAT rule updated";
   if(url.startsWith("/api/nat/rules/") && method==="DELETE") return "NAT rule deleted";
+  if(url==="/api/wireguard/import") return "WireGuard configuration imported";
+  if(url.endsWith("/import-peer")) return "WireGuard peer imported";
   if(url==="/api/wireguard/interfaces" && method==="POST") return "WireGuard interface created";
   if(/^\/api\/wireguard\/interfaces\/[^/]+$/.test(url) && method==="DELETE") return "WireGuard interface deleted";
   if(/\/wireguard\/interfaces\/[^/]+\/peers$/.test(url) && method==="POST") return "WireGuard peer added";
@@ -66,16 +68,19 @@ async function apiFetch(url:string, init:RequestInit={}) {
   const headers=new Headers(init.headers ?? {});
   if(mutation && csrfToken) headers.set("X-CSRF-Token",csrfToken);
 
+  if(mutation && url!=="/api/auth/login" && url!=="/api/auth/logout")window.dispatchEvent(new Event("drm-apply-start"));
   let response:Response;
   try{
     response=await fetch(url,{...init,headers,credentials:"same-origin"});
   }catch(error){
+    if(mutation)window.dispatchEvent(new Event("drm-apply-end"));
     if(mutation && url!=="/api/auth/login" && url!=="/api/auth/logout"){
       emitNotification("error","Request failed",error instanceof Error?error.message:String(error));
     }
     throw error;
   }
 
+  if(mutation)window.dispatchEvent(new Event("drm-apply-end"));
   if(!response.ok){
     const text=await response.text();
     let message=text;
@@ -203,3 +208,8 @@ export const rollbackHostInterface=(token?:string)=>apiFetch("/api/interfaces/ro
 export const forgetHostInterface=(name:string)=>apiFetch(`/api/interfaces/${encodeURIComponent(name)}/managed`,{method:"DELETE"});
 
 export const deleteHostVlan=(name:string)=>apiFetch(`/api/interfaces/vlans/${encodeURIComponent(name)}`,{method:"DELETE"});
+
+export const importWgInterface=(body:{name:string;config:string})=>apiFetch("/api/wireguard/import",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+export const importWgPeer=(name:string,body:{name:string;config:string})=>apiFetch(`/api/wireguard/interfaces/${encodeURIComponent(name)}/import-peer`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+
+export const getWgInterfaceConfig=(name:string):Promise<string>=>apiFetch(`/api/wireguard/interfaces/${encodeURIComponent(name)}/export`);

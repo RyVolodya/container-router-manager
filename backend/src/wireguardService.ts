@@ -16,6 +16,7 @@ type Peer={
   enabled?:boolean;
   publicKey:string;
   privateKey?:string;
+  imported?:boolean;
   serverAllowedIps:string[];
   clientAllowedIps:string[];
   clientAddress?:string;
@@ -49,6 +50,7 @@ type WgInterface={
   mtu:number;
   privateKey:string;
   publicKey:string;
+  imported?:boolean;
   peers:Peer[];
   accessPolicy?:WgAccessPolicy;
 };
@@ -393,11 +395,75 @@ export async function getWireGuardStatus(){
     hostInterfaces:hints.interfaces,
     interfaces:state.interfaces.map(raw=>{
       const i=normalizeInterface(raw); const v4=i.addresses!.find(a=>cidrFamily(a)===4); const v6=i.addresses!.find(a=>cidrFamily(a)===6);
-      return{name:i.name,address:v4??i.addresses![0]??"",ipv6Address:v6??null,addresses:i.addresses,listenPort:i.listenPort,mtu:i.mtu,publicKey:i.publicKey,
+      return{name:i.name,address:v4??i.addresses![0]??"",ipv6Address:v6??null,addresses:i.addresses,listenPort:i.listenPort,mtu:i.mtu,publicKey:i.publicKey,imported:i.imported===true,
         accessPolicy:i.accessPolicy??{enabled:false,dockerCidrs:[],lanCidrs:[],internet:false,nat:false,wanInterface:hints.defaultWanInterface,internet6:false,nat66:false,wanInterface6:hints.defaultWanInterface6},
-        peers:i.peers.map(p=>({...p,mode:peerMode(p),enabled:peerEnabled(p),remoteNetworks:peerRemoteNetworks(p),serverAllowedIps:computedServerAllowedIps(p),...endpointParts(p),privateKey:undefined,runtime:runtimePeers.get(i.name)?.get(p.publicKey)??emptyPeerRuntime()}))};
+        peers:i.peers.map(p=>({...p,mode:peerMode(p),enabled:peerEnabled(p),remoteNetworks:peerRemoteNetworks(p),serverAllowedIps:computedServerAllowedIps(p),...endpointParts(p),privateKey:undefined,hasClientConfig:Boolean(p.privateKey),imported:p.imported===true,runtime:runtimePeers.get(i.name)?.get(p.publicKey)??emptyPeerRuntime()}))};
     })
   };
+}
+
+// Strict, minimal wg-quick parser. Never executes imported commands or hooks.
+function parseWgQuick(text:string){
+  if(typeof text!=="string" || text.length>65536)throw new Error("WireGuard configuration must be text under 64 KiB");
+  const iface:Record<string,string>={};const peers:Record<string,string>[]=[];let current:Record<string,string>|null=null;
+  for(const line of text.split(/\r?\n/)){
+    const clean=line.trim();if(!clean||clean.startsWith("#")||clean.startsWith(";"))continue;
+    if(/^\[Interface\]$/i.test(clean)){current=iface;continue;}
+    if(/^\[Peer\]$/i.test(clean)){current={};peers.push(current);continue;}
+    if(!current)throw new Error("WireGuard configuration must start with [Interface] or [Peer]");
+    const pos=clean.indexOf("=");if(pos<1)throw new Error("Invalid WireGuard configuration line");
+    const key=clean.slice(0,pos).trim().toLowerCase();const value=clean.slice(pos+1).trim();
+    if(["preup","postup","predown","postdown","saveconfig","table"].includes(key))throw new Error(`Unsupported WireGuard directive: ${key}`);
+    if(!["privatekey","address","listenport","mtu","dns","publickey","presharedkey","allowedips","endpoint","persistentkeepalive"].includes(key))throw new Error(`Unsupported WireGuard directive: ${key}`);
+    if(current[key]!==undefined)throw new Error(`Duplicate WireGuard directive: ${key}`);
+    current[key]=value;
+  }
+  return {iface,peers};
+}
+function validateWgKey(key:string){if(!/^[A-Za-z0-9+/]{43}=$/.test(key)||Buffer.from(key,"base64").length!==32)throw new Error("Invalid WireGuard key");return key;}
+function parseWgEndpoint(value:string){
+  if(!value)return {};
+  const match=value.match(/^(\[[^\]]+\]|[^:]+):(\d+)$/);if(!match)throw new Error("Endpoint must be host:port (IPv6 in brackets)");
+  const port=Number(match[2]);if(port<1||port>65535)throw new Error("Invalid endpoint port");
+  return {endpointHost:match[1].replace(/^\[|\]$/g,""),endpointPort:port};
+}
+function importedPeer(data:Record<string,string>,index:number):Peer{
+  const publicKey=validateWgKey(data.publickey||"");
+  if(data.presharedkey)throw new Error("PresharedKey import is not supported; remove it before importing");
+  const serverAllowedIps=(data.allowedips||"").split(",").map(x=>x.trim()).filter(Boolean);
+  if(!serverAllowedIps.length)throw new Error("Each imported peer needs AllowedIPs");serverAllowedIps.forEach(validateCidr);
+  const persistentKeepalive=data.persistentkeepalive?Number(data.persistentkeepalive):0;
+  if(!Number.isInteger(persistentKeepalive)||persistentKeepalive<0||persistentKeepalive>65535)throw new Error("Invalid PersistentKeepalive");
+  return {id:randomUUID(),name:`Imported peer ${index+1}`,imported:true,mode:"remote-access",enabled:true,publicKey,serverAllowedIps,clientAllowedIps:[],persistentKeepalive,...parseWgEndpoint(data.endpoint||"")};
+}
+export async function importWireGuardInterface(input:any){
+  const name=String(input.name||"");validName(name);
+  const parsed=parseWgQuick(input.config);
+  if(parsed.iface.dns)throw new Error("DNS directive is not supported for host interface imports; remove DNS before importing");
+  const privateKey=validateWgKey(parsed.iface.privatekey||"");
+  const publicKey=(await run("wg",["pubkey"],privateKey+"\n")).trim();
+  const addresses=(parsed.iface.address||"").split(",").map(x=>x.trim()).filter(Boolean);
+  if(!addresses.length)throw new Error("Imported interface requires Address");addresses.forEach(validateCidr);
+  const listenPort=parsed.iface.listenport?Number(parsed.iface.listenport):51820;
+  const mtu=parsed.iface.mtu?Number(parsed.iface.mtu):1420;
+  if(!Number.isInteger(listenPort)||listenPort<1||listenPort>65535)throw new Error("Invalid ListenPort");
+  if(!Number.isInteger(mtu)||mtu<576||mtu>9000)throw new Error("Invalid MTU");
+  const peers=parsed.peers.map(importedPeer);
+  if(new Set(peers.map(x=>x.publicKey)).size!==peers.length)throw new Error("Duplicate peer PublicKey");
+  const item:WgInterface={name,address:addresses.find(x=>cidrFamily(x)===4),ipv6Address:addresses.find(x=>cidrFamily(x)===6),addresses,listenPort,mtu,privateKey,publicKey,imported:true,peers,accessPolicy:{enabled:false,dockerCidrs:[],lanCidrs:[],internet:false,nat:false}};
+  for(const peer of peers)validatePeerOverlap(item,peer,peer.id);
+  const state=await load();if(state.interfaces.some(i=>i.name===name))throw new Error("Interface already managed by DRM");
+  try{await run("ip",["link","show","dev",name]);throw new Error("Interface already exists on host");}catch(e){if(e instanceof Error&&e.message==="Interface already exists on host")throw e;}
+  try{await applyInterface(item);state.interfaces.push(item);await save(state);}catch(e){try{await run("ip",["link","del","dev",name]);}catch{}throw e;}
+  return {name,publicKey,peers:peers.length};
+}
+export async function importWireGuardPeer(iface:string,input:any){
+  const parsed=parseWgQuick(input.config);
+  if(parsed.iface.privatekey)throw new Error("This config contains a local PrivateKey. Use Import full configuration into a new interface instead.");
+  if(parsed.peers.length!==1)throw new Error("Peer import requires exactly one [Peer] section");
+  if(parsed.iface.dns)throw new Error("DNS is a local interface setting, not a peer setting");
+  const peer=importedPeer(parsed.peers[0],0);
+  return addWireGuardPeer(iface,{name:String(input.name||peer.name),imported:true,mode:"remote-access",publicKey:peer.publicKey,serverAllowedIps:peer.serverAllowedIps,endpointHost:peer.endpointHost,endpointPort:peer.endpointPort,persistentKeepalive:peer.persistentKeepalive});
 }
 
 export async function createWireGuardInterface(input:any){
@@ -535,7 +601,7 @@ export async function deleteWireGuardInterface(name:string){
 
 export async function addWireGuardPeer(iface:string,input:any){
   validName(iface); const state=await load(); const item=state.interfaces.find(i=>i.name===iface); if(!item)throw new Error("Interface not found");
-  const keys=input.publicKey?{publicKey:String(input.publicKey),privateKey:undefined}:await genKeyPair();
+  const keys=input.publicKey?{publicKey:validateWgKey(String(input.publicKey)),privateKey:undefined}:await genKeyPair();
   const mode=input.mode==="site-to-site"?"site-to-site":"remote-access";
   const enabled=input.enabled!==false;
   const clientAddress=input.clientAddress?String(input.clientAddress).trim():undefined; if(clientAddress)validateCidr(clientAddress);
@@ -549,7 +615,7 @@ export async function addWireGuardPeer(iface:string,input:any){
   const clientAllowedIps=(input.clientAllowedIps||[]).map(String).map((x:string)=>x.trim()).filter(Boolean); clientAllowedIps.forEach(validateCidr);
   const endpointHost=input.endpointHost?String(input.endpointHost).trim():undefined; const endpointPort=input.endpointPort?Number(input.endpointPort):undefined;
   if(endpointPort!==undefined&&(!Number.isInteger(endpointPort)||endpointPort<1||endpointPort>65535))throw new Error("Endpoint port must be 1..65535");
-  const peer:Peer={id:randomUUID(),name:String(input.name||"peer"),mode,enabled,publicKey:keys.publicKey,privateKey:keys.privateKey,serverAllowedIps,clientAllowedIps,clientAddress,clientIpv6Address,remoteNetworks,endpoint:input.endpoint?String(input.endpoint):undefined,endpointHost,endpointPort,dns:input.dns?String(input.dns).trim():undefined,persistentKeepalive:Number(input.persistentKeepalive||0)};
+  const peer:Peer={id:randomUUID(),name:String(input.name||"peer"),imported:input.imported===true,mode,enabled,publicKey:keys.publicKey,privateKey:keys.privateKey,serverAllowedIps,clientAllowedIps,clientAddress,clientIpv6Address,remoteNetworks,endpoint:input.endpoint?String(input.endpoint):undefined,endpointHost,endpointPort,dns:input.dns?String(input.dns).trim():undefined,persistentKeepalive:Number(input.persistentKeepalive||0)};
   validatePeerOverlap(item,peer); item.peers.push(peer); await applyInterface(item); await save(state); await applyAccessPolicies(state); return{id:peer.id,publicKey:peer.publicKey,clientConfigAvailable:Boolean(peer.privateKey)};
 }
 
@@ -596,4 +662,22 @@ export async function getClientConfig(iface:string,id:string){
 export async function getClientConfigQrSvg(iface:string,id:string){
   const config=await getClientConfig(iface,id);
   return QRCode.toString(config,{type:"svg",errorCorrectionLevel:"M",margin:2,width:320});
+}
+
+// Export the local identity and remote peers of a DRM-managed WireGuard interface.
+// This is NOT the remote peer's client configuration. Keep the key server-side
+// until explicitly requested; do not include it in the status response.
+export async function getWireGuardInterfaceConfig(iface:string){
+  validName(iface);
+  const state=await load();
+  const item=state.interfaces.find(i=>i.name===iface);
+  if(!item)throw new Error("Interface not found");
+  const addresses=normalizeInterface(item).addresses??[];
+  const lines=["[Interface]",`PrivateKey = ${item.privateKey}`,`Address = ${addresses.join(", ")}`,`ListenPort = ${item.listenPort}`,`MTU = ${item.mtu}`];
+  for(const peer of item.peers.filter(peerEnabled)){
+    lines.push("", "[Peer]",`PublicKey = ${peer.publicKey}`,`AllowedIPs = ${computedServerAllowedIps(peer).join(", ")}`);
+    const endpoint=endpointString(peer);if(endpoint)lines.push(`Endpoint = ${endpoint}`);
+    if(peer.persistentKeepalive>0)lines.push(`PersistentKeepalive = ${peer.persistentKeepalive}`);
+  }
+  return lines.join("\n")+"\n";
 }

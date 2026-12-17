@@ -234,7 +234,7 @@ def ipv4_transition(name, config, token):
     old_exists, old = path.exists(), path.read_text() if path.exists() else ''
     # Record the old state before any operation that could interrupt connectivity.
     STATE.mkdir(parents=True, exist_ok=True)
-    atomic(backup, json.dumps({'token':token,'old_exists':old_exists,'old':old}))
+    atomic(backup, json.dumps({'token':token,'old_exists':old_exists,'old':old,'interface':name,'expires_at':time.time()+90}))
     try:
         ipv4_netplan_override(name, config)
         # Remove only existing IPv4 globals and default routes; IPv6 is untouched.
@@ -368,7 +368,7 @@ def request(req):
                 if existing and not any(x.get('dynamic') for x in existing): raise ValueError('Static IPv6 address already exists; no changes applied')
                 for key in ('accept_ra', 'autoconf', 'accept_ra_defrtr'):
                     old_sysctls[key] = Path(f'/proc/sys/net/ipv6/conf/{name}/{key}').read_text().strip()
-            item = {'interface':name,'old_exists':old_exists,'old':old,'expires_at':time.time()+60,'token':req.get('token'),
+            item = {'interface':name,'old_exists':old_exists,'old':old,'expires_at':time.time()+90,'token':req.get('token'),
                     'static_live':static_live,'static_ra':static_ra,'new_address':str(address) if static_live else None,
                     'new_gateway':str(gateway) if static_live and config.get('addDefaultRoute',False) else None,
                     'old_sysctls':old_sysctls,'previous_ipv6':previous_ipv6,'old_dns':dns_snapshot(name),
@@ -457,6 +457,14 @@ def monitor():
                         restore(item)
                         print('Auto rollback completed:',item['interface'],flush=True)
                 except Exception as exc: print('CRITICAL auto rollback failed:',exc,flush=True)
+            for backup in STATE.glob('ipv4-*.json'):
+                try:
+                    entry=json.loads(backup.read_text())
+                    if entry.get('expires_at', float('inf')) <= time.time():
+                        restore_ipv4_transition(entry['interface'], entry['token'])
+                        print('IPv4 auto rollback completed:', entry['interface'], flush=True)
+                except Exception as exc:
+                    print('CRITICAL IPv4 auto rollback failed:', backup.name, exc, flush=True)
         time.sleep(2)
 
 if __name__ == '__main__':

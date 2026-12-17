@@ -1,16 +1,7 @@
-# Container Router Manager v0.18.1
+# Container Router Manager v0.18.3 — Version Check Fix
 
-## What's new
-- Added GitHub Releases version checking.
-- Added GitHub Actions publishing backend and frontend Docker images to GHCR with versioned and `latest` tags for stable releases.
-- Updated Docker Compose to pull published images using `DRM_VERSION` (defaults to `latest`).
-- Added deployment and update documentation.
-- Retained the networking functionality from v0.18.0.
+- Fixed incorrect installed-version detection in the update notification.
+- The backend now reads its version directly from `package.json`.
+- Preserved Host Network Agent monitoring, firewall table alignment, IPv4/IPv6 networking and GHCR update support.
 
-## Update
-```bash
-docker compose pull
-docker compose up -d --no-build
-```
-
-**Note:** Docker Compose image updates do not update the Compose file or the host network agent. Deploy host-agent changes separately.
+Release tag: `v0.18.3` (without a dot after `v`).

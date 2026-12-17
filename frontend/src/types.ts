@@ -190,6 +190,7 @@ export type WireGuardStatus={defaultWanInterface:string|null;defaultWanInterface
   listenPort:number;
   mtu:number;
   publicKey:string;
+  imported?:boolean;
   accessPolicy:WireGuardAccessPolicy;
   peers:Array<{
     id:string;
@@ -197,6 +198,8 @@ export type WireGuardStatus={defaultWanInterface:string|null;defaultWanInterface
     mode:"remote-access"|"site-to-site";
     enabled:boolean;
     publicKey:string;
+    imported?:boolean;
+    hasClientConfig?:boolean;
     serverAllowedIps:string[];
     clientAllowedIps:string[];
     clientAddress?:string;

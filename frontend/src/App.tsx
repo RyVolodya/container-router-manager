@@ -4,7 +4,7 @@ import {
   RefreshCw, Route, Search, Server, Shield, Wifi, CircleDot, Plug, Trash2, Pencil, KeyRound, Waypoints, Plus, UserCog, LogOut, Moon, Sun, Download, QrCode, X, CheckCircle2, AlertTriangle, Info, ChevronLeft, ChevronRight, Cable
 } from "lucide-react";
 import { Background, Controls, Edge, MarkerType, Node, ReactFlow, useNodesState } from "@xyflow/react";
-import { getUpdateStatus, suggestDockerNetworkSubnet, createDockerNetwork, removeDockerNetwork, getDockerNetworkParents, getContainerNetworkIpInfo, connectContainerNetwork, disconnectContainerNetwork, changeContainerNetworkIp, getContainerNetworkPolicy, saveContainerNetworkPolicy, removeContainerNetworkPolicy,  addManagementUser, changeManagementRole, changePassword, createFirewallRule, createHostInputRule, createPublishedPortRule, updatePublishedPortRule, createAccessRule, updateAccessRule, removeAccessRule, reorderAccessRules, firewallAction, getFirewallStatus, getMe, getNetworkStats, getTopology, listManagementUsers, login, logout, removeFirewallRule, reorderFirewallRules, removeHostInputRule, reorderHostInputRules, removeManagementUser, removePublishedPortRule, reorderPublishedPortRules, resetManagementPassword, createRoute, createWgInterface, updateWgInterface, createWgPeer, getRoutingStatus, getWgClientConfig, getWgClientQr, getWireGuard, removeRoute, updateRoute, removeWgInterface, removeWgPeer, setRoutingForward, setRoutingForward6, setWgAccessPolicy, setWgIpv6, updateWgPeer, setWgPeerEnabled, getNatStatus, createNatRule, updateNatRule, removeNatRule, getHostInterfacesStatus, getHostNetworkAgentStatus, applyHostInterface, confirmHostInterface, rollbackHostInterface, forgetHostInterface, deleteHostVlan, getVrfStatus, createVrf, updateVrf, removeVrf } from "./api";
+import { getUpdateStatus, suggestDockerNetworkSubnet, createDockerNetwork, removeDockerNetwork, getDockerNetworkParents, getContainerNetworkIpInfo, connectContainerNetwork, disconnectContainerNetwork, changeContainerNetworkIp, getContainerNetworkPolicy, saveContainerNetworkPolicy, removeContainerNetworkPolicy,  addManagementUser, changeManagementRole, changePassword, createFirewallRule, createHostInputRule, createPublishedPortRule, updatePublishedPortRule, createAccessRule, updateAccessRule, removeAccessRule, reorderAccessRules, firewallAction, getFirewallStatus, getMe, getNetworkStats, getTopology, listManagementUsers, login, logout, removeFirewallRule, reorderFirewallRules, removeHostInputRule, reorderHostInputRules, removeManagementUser, removePublishedPortRule, reorderPublishedPortRules, resetManagementPassword, createRoute, createWgInterface, importWgInterface, importWgPeer, getWgInterfaceConfig, updateWgInterface, createWgPeer, getRoutingStatus, getWgClientConfig, getWgClientQr, getWireGuard, removeRoute, updateRoute, removeWgInterface, removeWgPeer, setRoutingForward, setRoutingForward6, setWgAccessPolicy, setWgIpv6, updateWgPeer, setWgPeerEnabled, getNatStatus, createNatRule, updateNatRule, removeNatRule, getHostInterfacesStatus, getHostNetworkAgentStatus, applyHostInterface, confirmHostInterface, rollbackHostInterface, forgetHostInterface, deleteHostVlan, getVrfStatus, createVrf, updateVrf, removeVrf } from "./api";
 import type { DockerContainer, DockerNetwork, FirewallStatus, NetworkStatsResponse, RoutingStatus, Topology, WireGuardStatus, NatStatus, NatRule, NatDnatRule, NatOutboundRule, HostInterfaceManagementStatus, VrfStatus, ManagedVrf } from "./types";
 
 type Page = "dashboard" | "networks" | "containers" | "ports" | "topology" | "firewall" | "interfaces" | "routing" | "nat" | "wireguard" | "management";
@@ -34,6 +34,12 @@ type DrmNotification={
   actionUrl?:string;
   actionLabel?:string;
 };
+
+function ApplyOverlay(){
+  const [pending,setPending]=useState(0);
+  useEffect(()=>{const start=()=>setPending(x=>x+1);const end=()=>setPending(x=>Math.max(0,x-1));window.addEventListener("drm-apply-start",start);window.addEventListener("drm-apply-end",end);return()=>{window.removeEventListener("drm-apply-start",start);window.removeEventListener("drm-apply-end",end)}},[]);
+  return pending>0?<div className="drm-apply-overlay" role="status" aria-live="polite"><div className="drm-apply-dialog"><RefreshCw className="spin" size={26}/><strong>Please wait, applying configuration changes...</strong><span>Do not close or refresh this page.</span></div></div>:null;
+}
 
 function NotificationCenter(){
   const [items,setItems]=useState<DrmNotification[]>([]);
@@ -193,7 +199,7 @@ function MainApp({auth,onAuthChange,onLogout,theme,onToggleTheme}:{auth:AuthUser
             <span className="theme-toggle-text">{theme==="dark"?"Light theme":"Dark theme"}</span>
           </button>
           <div className="sidebar-user"><strong>{auth.username}</strong><span>{auth.role}</span><button onClick={onLogout} title="Logout"><LogOut size={14}/></button></div>
-          <div className="version">DRM v0.18.1</div>
+          <div className="version">DRM v0.18.4</div>
         </div>
       </aside>
 
@@ -331,8 +337,8 @@ function AuthenticatedApp(){
   async function signOut(){try{await logout();}catch{}setAuth(null);}
   if(checking)return <div className="auth-page"><div className="auth-loading">Loading DRM…</div></div>;
   if(!auth)return <LoginScreen onAuthenticated={setAuth}/>;
-  if(auth.mustChangePassword)return <><NotificationCenter/><ForcedPasswordChange auth={auth} onChanged={setAuth} onLogout={signOut}/></>;
-  return <><NotificationCenter/><MainApp auth={auth} onAuthChange={setAuth} onLogout={signOut} theme={theme} onToggleTheme={toggleTheme}/></>;
+  if(auth.mustChangePassword)return <><NotificationCenter/><ApplyOverlay/><ForcedPasswordChange auth={auth} onChanged={setAuth} onLogout={signOut}/></>;
+  return <><NotificationCenter/><ApplyOverlay/><MainApp auth={auth} onAuthChange={setAuth} onLogout={signOut} theme={theme} onToggleTheme={toggleTheme}/></>;
 }
 
 function containerAddressSummary(c:DockerContainer){
@@ -1505,6 +1511,8 @@ function RoutingPage(){
   async function load(){try{const [r,v]=await Promise.all([getRoutingStatus(),getVrfStatus()]);setStatus(r);setVrfs(v);setError('')}catch(e){setError(e instanceof Error?e.message:String(e))}}
   useEffect(()=>{load();const t=window.setInterval(load,5000);return()=>window.clearInterval(t)},[]);
   const vrfCandidates=(status?.links??[]).filter((x:any)=>x.ifname&&x.ifname!=='lo'&&!x.ifname.startsWith('docker')&&!x.ifname.startsWith('br-')&&!x.ifname.startsWith('veth')&&x.linkinfo?.info_kind!=='vrf');
+  // Linux interfaces (including imported WireGuard devices) are returned by /api/routing/status.
+  const routeInterfaces=(status?.links??[]).filter((x:any)=>x.ifname&&x.ifname!=='lo'&&!x.ifname.startsWith('veth')).map((x:any)=>({name:String(x.ifname),kind:String(x.linkinfo?.info_kind??''),state:String(x.operstate??'UNKNOWN')}));
   function clearForm(){setEditingId(null);setDestination('');setGateway('');setDev('');setMetric('100');setRouteVrf('')}
   function editRoute(r:any){setEditingId(r.id);setFamily(r.family);setDestination(r.destination);setGateway(r.gateway||'');setDev(r.dev||'');setMetric(r.metric==null?'':String(r.metric));setRouteVrf(r.table?String(r.table):'')}
   async function save(){try{const table=routeVrf?Number(routeVrf):null,body={family,destination,gateway:gateway||null,dev:dev||null,metric:metric?Number(metric):null,table};if(editingId)await updateRoute(editingId,body);else await createRoute(body);clearForm();await load()}catch(e){setError(e instanceof Error?e.message:String(e))}}
@@ -1517,7 +1525,8 @@ function RoutingPage(){
     <div className="panel vrf-panel"><PanelTitle title="VRF / Multi-WAN" subtitle="Create isolated Linux routing tables and bind WAN/VLAN interfaces to them"/><div className="vrf-builder"><label><span>Name</span><input value={vrfName} onChange={e=>setVrfName(e.target.value)} placeholder="vrf-wan1"/></label><label><span>Routing table</span><input value={vrfTable} onChange={e=>setVrfTable(e.target.value.replace(/\D/g,''))}/></label><label className="vrf-ifaces"><span>Interfaces</span><div className="vrf-interface-list">{vrfCandidates.map((x:any)=><label key={x.ifname}><input type="checkbox" checked={vrfIfaces.includes(x.ifname)} onChange={e=>setVrfIfaces(e.target.checked?[...vrfIfaces,x.ifname]:vrfIfaces.filter(n=>n!==x.ifname))}/><strong>{x.ifname}</strong><small>{x.operstate||''}</small></label>)}</div></label><label><span>Description</span><input value={vrfDescription} onChange={e=>setVrfDescription(e.target.value)} placeholder="ISP-1 routing domain"/></label><div className="nat-form-actions"><button className="btn primary" onClick={saveVrf}>{editingVrf?'Save VRF':'Create VRF'}</button>{editingVrf&&<button className="btn secondary" onClick={clearVrf}>Cancel</button>}</div></div>
       <div className="vrf-list">{(vrfs?.config.vrfs??[]).map(v=>{const rt=vrfs?.runtime.find(x=>x.name===v.name);return <div className="vrf-row" key={v.id}><span className={`pill ${rt?'green':'warning'}`}>{rt?'LIVE':'WAITING'}</span><div><strong>{v.name}</strong><small>table {v.table} · {v.interfaces.join(', ')||'no interfaces'}</small></div><span>{v.description||'—'}</span><div className="nat-actions"><button className="btn secondary" onClick={()=>editVrf(v)}>Edit</button><button className="btn secondary" onClick={async()=>{await updateVrf(v.id,{enabled:!v.enabled});await load()}}>{v.enabled?'Disable':'Enable'}</button><button className="icon-danger" onClick={async()=>{if(window.confirm(`Delete VRF ${v.name}?`)){await removeVrf(v.id);await load()}}}><Trash2 size={15}/></button></div></div>})}{!vrfs?.config.vrfs.length&&<Empty text="No DRM managed VRFs"/>}</div>
     </div>
-    <div className="panel"><PanelTitle title={editingId?'Edit static route':'Add static route'} subtitle="Routes can be installed in main or a DRM VRF routing table"/><div className="route-builder route-builder-dual"><label><span>Family</span><div className="family-switch"><button type="button" className={family===4?'family-option active':'family-option'} onClick={()=>setFamily(4)}>IPv4</button><button type="button" className={family===6?'family-option active ipv6':'family-option'} onClick={()=>setFamily(6)}>IPv6</button></div></label><label><span>VRF table</span><select value={routeVrf} onChange={e=>setRouteVrf(e.target.value)}><option value="">main</option>{(vrfs?.config.vrfs??[]).filter(v=>v.enabled).map(v=><option key={v.id} value={v.table}>{v.name} · table {v.table}</option>)}</select></label><label><span>Destination</span><input value={destination} onChange={e=>setDestination(e.target.value)} placeholder={family===4?'0.0.0.0/0':'::/0'}/></label><label><span>Gateway</span><input value={gateway} onChange={e=>setGateway(e.target.value)}/></label><label><span>Interface</span><input value={dev} onChange={e=>setDev(e.target.value)} placeholder="vlan100 / eth0"/></label><label><span>Metric</span><input value={metric} onChange={e=>setMetric(e.target.value.replace(/\D/g,''))}/></label><button className="btn primary" onClick={save}>{editingId?'Save route':'Add route'}</button>{editingId&&<button className="btn secondary" onClick={clearForm}>Cancel</button>}</div></div>
+    <div className="panel"><PanelTitle title="Available routing interfaces" subtitle="Live Linux interfaces, including WireGuard imports. Selecting an interface does not add or change routes."/><div className="vrf-interface-list">{routeInterfaces.map(x=><label key={x.name} className="wg-network-check"><span><strong>{x.name}</strong><small>{x.kind||'network interface'} · {x.state}</small></span></label>)}{!routeInterfaces.length&&<Empty text="No interfaces reported by host"/>}</div></div>
+    <div className="panel"><PanelTitle title={editingId?'Edit static route':'Add static route'} subtitle="Routes can be installed in main or a DRM VRF routing table"/><div className="route-builder route-builder-dual"><label><span>Family</span><div className="family-switch"><button type="button" className={family===4?'family-option active':'family-option'} onClick={()=>setFamily(4)}>IPv4</button><button type="button" className={family===6?'family-option active ipv6':'family-option'} onClick={()=>setFamily(6)}>IPv6</button></div></label><label><span>VRF table</span><select value={routeVrf} onChange={e=>setRouteVrf(e.target.value)}><option value="">main</option>{(vrfs?.config.vrfs??[]).filter(v=>v.enabled).map(v=><option key={v.id} value={v.table}>{v.name} · table {v.table}</option>)}</select></label><label><span>Destination</span><input value={destination} onChange={e=>setDestination(e.target.value)} placeholder={family===4?'0.0.0.0/0':'::/0'}/></label><label><span>Gateway</span><input value={gateway} onChange={e=>setGateway(e.target.value)}/></label><label><span>Interface</span><input list="routing-available-interfaces" value={dev} onChange={e=>setDev(e.target.value)} placeholder="Select or enter interface"/><datalist id="routing-available-interfaces">{routeInterfaces.map(x=><option key={x.name} value={x.name}>{x.kind||x.state}</option>)}</datalist></label><label><span>Metric</span><input value={metric} onChange={e=>setMetric(e.target.value.replace(/\D/g,''))}/></label><button className="btn primary" onClick={save}>{editingId?'Save route':'Add route'}</button>{editingId&&<button className="btn secondary" onClick={clearForm}>Cancel</button>}</div></div>
     <div className="table-panel"><div className="route-table-head route-table-dual"><span>Family</span><span>Destination</span><span>Gateway</span><span>Interface</span><span>Protocol</span><span>Metric</span></div>{(status?.routes??[]).map((r:any,i)=><div className="route-table-row route-table-dual" key={`${r.family}-${i}`}><span className={r.family===6?'pill ipv6-pill':'pill blue'}>IPv{r.family}</span><code>{r.dst||'default'}</code><code>{r.gateway||'direct'}</code><span>{r.dev||'—'}</span><span>{r.protocol||r.type||'kernel'}</span><span>{r.metric??'—'}</span></div>)}</div>
     <div className="panel"><PanelTitle title="DRM managed routes" subtitle="VRF routes show their dedicated table"/>{(status?.managedRoutes??[]).map(r=><div className="managed-route managed-route-dual" key={r.id}><span className={r.family===6?'pill ipv6-pill':'pill blue'}>IPv{r.family}</span><code>{r.destination}</code><span>{r.table?`table ${r.table} · `:''}via {r.gateway||'direct'} dev {r.dev||'auto'} metric {r.metric??'—'}</span><div className="managed-route-actions"><button className="btn secondary small" onClick={()=>editRoute(r)}>Edit</button><button className="icon-danger" onClick={async()=>{await removeRoute(r.id);await load()}}><Trash2 size={15}/></button></div></div>)}{!status?.managedRoutes.length&&<Empty text="No DRM managed routes"/>}</div>
   </div>
@@ -1577,6 +1586,10 @@ function WireGuardPage({topology}:{topology:Topology|null}){
   const [remoteNetworks,setRemoteNetworks]=useState('');
   const [editingPeerId,setEditingPeerId]=useState('');
   const [showCreateInterface,setShowCreateInterface]=useState(false);
+  const [importMode,setImportMode]=useState<"interface"|"peer"|null>(null);
+  const [importName,setImportName]=useState("wg-import");
+  const [importConfig,setImportConfig]=useState("");
+  const [manualPublicKey,setManualPublicKey]=useState("");
   const [showPeerAccess,setShowPeerAccess]=useState(false);
 
   const [clientAllowed,setClientAllowed]=useState('');
@@ -1676,6 +1689,14 @@ function WireGuardPage({topology}:{topology:Topology|null}){
     setShowCreateInterface(false);
     setEditingInterfaceName('');
   }
+  async function submitImport(){
+    try{
+      if(!importConfig.trim())throw new Error("Paste or upload a WireGuard .conf file first");
+      if(importMode==="interface")await importWgInterface({name:importName.trim(),config:importConfig});
+      else if(importMode==="peer")await importWgPeer(selected,{name:importName.trim(),config:importConfig});
+      setImportConfig("");setImportMode(null);await load();
+    }catch(e){setError(e instanceof Error?e.message:String(e))}
+  }
   async function createIface(){
     try{
       const body={name,address:address.trim()||undefined,ipv6Enabled,ipv6Address:ipv6Enabled?(ipv6Address.trim()||autoWgIpv6Gateway(address)):undefined,listenPort:Number(listenPort),mtu:Number(interfaceMtu||1420)};
@@ -1686,13 +1707,13 @@ function WireGuardPage({topology}:{topology:Topology|null}){
     }catch(e){setError(e instanceof Error?e.message:String(e))}
   }
   async function addPeer(){try{
-    await createWgPeer(selected,{name:peerName,mode:peerMode,clientAddress:clientAddress.trim()||undefined,clientIpv6Address:clientIpv6Address.trim()||undefined,remoteNetworks:remoteNetworks.split(',').map(x=>x.trim()).filter(Boolean),endpointHost:endpointHost.trim(),endpointPort:Number(endpointPort),serverAllowedIps:serverAllowed.split(',').map(x=>x.trim()).filter(Boolean),clientAllowedIps:clientAllowed.split(',').map(x=>x.trim()).filter(Boolean),dns:dns.trim()||undefined,persistentKeepalive:Number(keepalive||0)});
+    await createWgPeer(selected,{name:peerName,mode:peerMode,clientAddress:clientAddress.trim()||undefined,clientIpv6Address:clientIpv6Address.trim()||undefined,remoteNetworks:remoteNetworks.split(',').map(x=>x.trim()).filter(Boolean),endpointHost:endpointHost.trim(),endpointPort:Number(endpointPort),serverAllowedIps:serverAllowed.split(',').map(x=>x.trim()).filter(Boolean),clientAllowedIps:clientAllowed.split(',').map(x=>x.trim()).filter(Boolean),dns:dns.trim()||undefined,persistentKeepalive:Number(keepalive||0),...(manualPublicKey.trim()?{publicKey:manualPublicKey.trim()}:{} )});
     setQrSvg('');setConfig('');await load();
   }catch(e){setError(e instanceof Error?e.message:String(e))}}
 
   function openNewPeer(){
     if(!iface)return;
-    setEditingPeerId('');setPeerName('Laptop');setPeerMode('remote-access');setRemoteNetworks('');
+    setEditingPeerId('');setManualPublicKey('');setPeerName('Laptop');setPeerMode('remote-access');setRemoteNetworks('');
     const nextV4=autoWgIpv4Client(iface.address||'10.8.0.1/24',iface.peers);setClientAddress(nextV4);
     const nextV6=iface.ipv6Address?autoWgIpv6Client(iface.ipv6Address,iface.peers.length):'';setClientIpv6Address(nextV6);
     setServerAllowed([nextV4,nextV6].filter(Boolean).join(', '));
@@ -1705,6 +1726,13 @@ function WireGuardPage({topology}:{topology:Topology|null}){
   function cancelEdit(){setEditingPeerId('');setPeerName('Laptop');setPeerMode('remote-access');setRemoteNetworks('');}
   async function savePeer(){if(!editingPeerId)return;try{await updateWgPeer(selected,editingPeerId,{name:peerName,mode:peerMode,clientAddress:clientAddress.trim()||null,clientIpv6Address:clientIpv6Address.trim()||null,remoteNetworks:remoteNetworks.split(',').map(x=>x.trim()).filter(Boolean),serverAllowedIps:serverAllowed.split(',').map(x=>x.trim()).filter(Boolean),clientAllowedIps:clientAllowed.split(',').map(x=>x.trim()).filter(Boolean),endpointHost:endpointHost.trim(),endpointPort:endpointPort?Number(endpointPort):null,dns:dns.trim(),persistentKeepalive:Number(keepalive||0)});setEditingPeerId('');await load();}catch(e){setError(e instanceof Error?e.message:String(e))}}
   async function togglePeer(peer:any){try{await setWgPeerEnabled(selected,peer.id,!peer.enabled);await load();}catch(e){setError(e instanceof Error?e.message:String(e))}}
+
+  async function exportInterface(){
+    if(!iface)return;
+    if(!window.confirm(`Export ${iface.name} configuration?\n\nThe file contains the interface PRIVATE KEY. Store it securely and do not share it.`))return;
+    try{setConfig(await getWgInterfaceConfig(iface.name));setConfigName(iface.name);setQrSvg('')}
+    catch(e){setError(e instanceof Error?e.message:String(e))}
+  }
 
   async function openConfig(peer:{id:string;name:string}){
     try{setConfig(await getWgClientConfig(selected,peer.id));setConfigName(peer.name||'wireguard-client');setQrSvg('')}
@@ -1738,6 +1766,8 @@ function WireGuardPage({topology}:{topology:Topology|null}){
 
   return <div className="firewall-stack">
     {error&&<div className="error-banner"><KeyRound size={18}/><div><strong>WireGuard error</strong><span>{error}</span></div></div>}
+    <div className="panel"><div className="wg-panel-action-head"><PanelTitle title="Import WireGuard configuration" subtitle="Create an independent interface from wg-quick .conf, or import a peer into the selected interface"/></div><div className="wg-peer-actions"><button className="btn secondary" onClick={()=>{setImportMode("interface");setImportName("wg-import");setImportConfig("")}}>Import full .conf (new interface)</button><button className="btn secondary" disabled={!iface} onClick={()=>{setImportMode("peer");setImportName("Imported peer");setImportConfig("")}}>Import peer into {selected||"selected interface"}</button></div>
+    {importMode&&<div className="wg-import-form"><label><span>{importMode==="interface"?"New interface name":"Peer name"}</span><input value={importName} onChange={e=>setImportName(e.target.value)}/></label><label><span>WireGuard configuration (.conf)</span><input type="file" accept=".conf,text/plain" onChange={async e=>{const file=e.target.files?.[0];if(file){if(file.size>65536){setError("Configuration file exceeds 64 KiB");return}setImportConfig(await file.text())}}}/><textarea rows={9} value={importConfig} onChange={e=>setImportConfig(e.target.value)} placeholder={importMode==="interface"?"[Interface]\nPrivateKey = ...\nAddress = ...\n[Peer]\nPublicKey = ...\nAllowedIPs = ...":"[Peer]\nPublicKey = ...\nAllowedIPs = ...\nEndpoint = vpn.example.com:51820"}/></label><small>Private keys are sensitive. Full imports create a separate interface; peer imports never replace the local private key. PostUp/PostDown scripts and preshared keys are rejected.</small><div className="wg-peer-actions"><button className="btn primary" onClick={submitImport}>Apply import</button><button className="btn secondary" onClick={()=>{setImportMode(null);setImportConfig("")}}>Cancel</button></div></div>}</div>
     {showCreateInterface&&<div className="panel wg-create-interface-panel"><div className="wg-panel-action-head"><PanelTitle title={editingInterfaceName?"Edit WireGuard interface":"Create WireGuard interface"} subtitle="Native Linux WireGuard with optional IPv6 dual-stack"/><button className="btn secondary" onClick={closeInterfaceForm}>Close</button></div><div className="route-builder wg-interface-builder wg-interface-builder-dual"><label><span>Name</span><input disabled={Boolean(editingInterfaceName)} value={name} onChange={e=>setName(e.target.value)}/></label><label><span>IPv4 gateway</span><input value={address} onChange={e=>setAddress(e.target.value)} placeholder="10.8.0.1/24"/></label><label className="wg-ipv6-toggle"><span>IPv6</span><div className="wg-ipv6-check"><input type="checkbox" checked={ipv6Enabled} onChange={e=>setIpv6Enabled(e.target.checked)}/><strong>Enable IPv6</strong></div></label>{ipv6Enabled&&<label><span>IPv6 gateway</span><input value={ipv6Address} onChange={e=>setIpv6Address(e.target.value)} placeholder="fd42:8::1/64"/></label>}<label><span>Listen port</span><input value={listenPort} onChange={e=>setListenPort(e.target.value.replace(/\D/g,''))}/></label><label><span>MTU</span><input value={interfaceMtu} onChange={e=>setInterfaceMtu(e.target.value.replace(/\D/g,''))} placeholder="1420"/></label><button className="btn primary" onClick={createIface}>{editingInterfaceName?"Save interface":"Create interface"}</button></div></div>}
     <div className="wg-layout"><div className="panel"><PanelTitle title="Interfaces" subtitle="Configured by DRM"/>{(status?.interfaces??[]).map(i=>
       <div className={selected===i.name?'wg-interface-card active':'wg-interface-card'} key={i.name}>
@@ -1748,7 +1778,7 @@ function WireGuardPage({topology}:{topology:Topology|null}){
         <button className="wg-interface-delete" title={`Delete ${i.name}`} onClick={()=>deleteInterface(i.name)}><Trash2 size={15}/></button>
       </div>
     )}{!status?.interfaces.length&&<Empty text="No WireGuard interfaces"/>}<button className="btn primary wg-add-interface-bottom" onClick={openAddInterface}><Plus size={15}/> Add WireGuard interface</button></div>
-    <div className="panel"><div className="wg-panel-action-head"><PanelTitle title={iface?`${iface.name} peers`:'Peers'} subtitle={iface?`Public key: ${iface.publicKey}`:'Select an interface'}/>{iface&&<button className="btn primary" onClick={openNewPeer}>Add peer and Routing & Access Policy</button>}</div>{iface&&<>
+    <div className="panel"><div className="wg-panel-action-head"><PanelTitle title={iface?`${iface.name} peers`:'Peers'} subtitle={iface?`Public key: ${iface.publicKey}`:'Select an interface'}/>{iface&&<div className="wg-peer-actions"><button className="btn secondary" onClick={exportInterface}>Export interface config</button><button className="btn primary" onClick={openNewPeer}>Add peer and Routing & Access Policy</button></div>}</div>{iface&&<>
       <div className="wg-peer-list-top">
         <div className="wg-section-heading"><div><strong>Configured peers</strong><span>{iface.peers.length} peer{iface.peers.length===1?"":"s"} on {iface.name}</span></div></div>
         {iface.peers.length===0&&<Empty text="No peers configured on this interface"/>}
@@ -1758,6 +1788,7 @@ function WireGuardPage({topology}:{topology:Topology|null}){
           <div className="wg-peer-main">
             <div className="wg-peer-title">
               <strong>{peer.name}</strong>
+              {peer.imported&&<span className="wg-peer-mode">IMPORTED</span>}
               <span className={`wg-peer-mode ${peer.mode==="site-to-site"?"site":"remote"}`}>{peer.mode==="site-to-site"?"SITE-TO-SITE":"REMOTE"}</span>
               <span className={`wg-status ${peer.enabled?rt.status:"disabled"}`}>{peer.enabled?(rt.status==="active"?"ACTIVE":rt.status==="idle"?"IDLE":"NEVER"):"DISABLED"}</span>
             </div>
@@ -1771,7 +1802,7 @@ function WireGuardPage({topology}:{topology:Topology|null}){
               <div><small>Transfer</small><code>↓ {formatBytes(rt.rxBytes)} · ↑ {formatBytes(rt.txBytes)}</code></div>
             </div>
           </div>
-          <div className="wg-peer-actions"><button className="btn secondary" onClick={()=>editPeer(peer)}>Edit</button><button className="btn secondary" onClick={()=>togglePeer(peer)}>{peer.enabled?'Disable':'Enable'}</button><button className="btn secondary" disabled={!peer.enabled} onClick={()=>openConfig(peer)}>Client config</button><button className="btn secondary" disabled={!peer.enabled} onClick={()=>showQr(peer)}><QrCode size={14}/> QR</button><button className="icon-danger" onClick={async()=>{await removeWgPeer(iface.name,peer.id);await load()}}><Trash2 size={15}/></button></div>
+          <div className="wg-peer-actions"><button className="btn secondary" onClick={()=>editPeer(peer)}>Edit</button><button className="btn secondary" onClick={()=>togglePeer(peer)}>{peer.enabled?'Disable':'Enable'}</button>{peer.hasClientConfig&&<><button className="btn secondary" disabled={!peer.enabled} onClick={()=>openConfig(peer)}>Client config</button><button className="btn secondary" disabled={!peer.enabled} onClick={()=>showQr(peer)}><QrCode size={14}/> QR</button></>}<button className="icon-danger" onClick={async()=>{await removeWgPeer(iface.name,peer.id);await load()}}><Trash2 size={15}/></button></div>
         </div>
       })}
       </div>
@@ -1781,7 +1812,7 @@ function WireGuardPage({topology}:{topology:Topology|null}){
           <div className="wg-section-heading"><div><strong>{editingPeerId?"Edit peer":"Add peer"}</strong><span>Tunnel identity, endpoint and client routing</span></div></div>
           <div className="wg-peer-builder wg-peer-builder-v2">
         <label><span>Peer type</span><select value={peerMode} onChange={e=>setPeerMode(e.target.value as any)}><option value="remote-access">Remote Access</option><option value="site-to-site">Site-to-Site</option></select></label>
-        <label><span>Name</span><input value={peerName} onChange={e=>setPeerName(e.target.value)}/></label>
+        <label><span>Name</span><input value={peerName} onChange={e=>setPeerName(e.target.value)}/></label>{!editingPeerId&&<label><span>Remote peer Public Key (optional)</span><input value={manualPublicKey} onChange={e=>setManualPublicKey(e.target.value.trim())} placeholder="Paste existing remote PublicKey"/><small className="field-hint">Leave empty to generate a new client key pair. Existing peer private keys are never imported here.</small></label>}
         <label><span>Client address</span><input value={clientAddress} onChange={e=>setClientAddress(e.target.value)}/></label>
         {iface.ipv6Address&&<label><span>Client IPv6 address</span><input value={clientIpv6Address} onChange={e=>{setClientIpv6Address(e.target.value);const v4=serverAllowed.split(',').map(x=>x.trim()).filter(x=>x&&!x.includes(':'));setServerAllowed([...v4,e.target.value].filter(Boolean).join(', '))}} placeholder="fd42:8::2/128"/><small className="field-hint">Next address is generated automatically.</small></label>}
         {peerMode==="site-to-site"&&<label><span>Remote networks</span><input value={remoteNetworks} onChange={e=>setRemoteNetworks(e.target.value)} placeholder="192.168.50.0/24, fd50::/64"/><small className="field-hint">DRM adds these to Server AllowedIPs, routes them via this peer and includes them in Docker access policy.</small></label>}

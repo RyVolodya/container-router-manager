@@ -8,13 +8,13 @@
 **Visualize Docker networks · Control published ports · Route traffic ·
 Manage WireGuard**
 
-[![Release](https://img.shields.io/github/v/release/RyVolodya/docker-router-manager?display_name=tag&sort=semver)](https://github.com/RyVolodya/docker-router-manager/releases)
+[![Release](https://img.shields.io/github/v/release/RyVolodya/container-router-manager?display_name=tag&sort=semver)](https://github.com/RyVolodya/container-router-manager/releases)
 ![Docker](https://img.shields.io/badge/Docker-supported-2496ED?logo=docker&logoColor=white)
 ![Linux](https://img.shields.io/badge/Linux-host-FCC624?logo=linux&logoColor=black)
 ![IPv4%20%2B%20IPv6](https://img.shields.io/badge/IPv4%20%2B%20IPv6-dual--stack-2f80ff)
 ![WireGuard](https://img.shields.io/badge/WireGuard-supported-88171A?logo=wireguard&logoColor=white)
 
-**Current release: v0.18.0 (stable)**
+**Current release: v0.18.3 (stable)**
 
 [Quick Start](#-quick-start) · [Features](#-what-can-drm-do) ·
 [Screenshots](#-screenshots) · [Security](#-security-considerations) ·
@@ -413,7 +413,7 @@ hashes.
 ### 1. Clone DRM
 
 ``` bash
-git clone https://github.com/RyVolodya/docker-router-manager.git /opt/drm
+git clone https://github.com/RyVolodya/container-router-manager.git /opt/drm
 cd /opt/drm
 ```
 
@@ -703,7 +703,7 @@ You can also help by:
 Current release: **Container Router Manager v0.17.2**
 
 See [GitHub
-Releases](https://github.com/RyVolodya/docker-router-manager/releases)
+Releases](https://github.com/RyVolodya/container-router-manager/releases)
 for release notes and previous versions.
 
 ------------------------------------------------------------------------
@@ -722,9 +722,9 @@ Copyright © 2026 Volodymyr Rybak.
 **Docker networking, routing, firewall and WireGuard management from one
 web interface.**
 
-[GitHub](https://github.com/RyVolodya/docker-router-manager) ·
-[Releases](https://github.com/RyVolodya/docker-router-manager/releases)
-· [Issues](https://github.com/RyVolodya/docker-router-manager/issues)
+[GitHub](https://github.com/RyVolodya/container-router-manager) ·
+[Releases](https://github.com/RyVolodya/container-router-manager/releases)
+· [Issues](https://github.com/RyVolodya/container-router-manager/issues)
 
 **If DRM helps you manage your Docker network, consider giving it a
 ⭐.**

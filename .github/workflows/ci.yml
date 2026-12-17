@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, pre-release]
   pull_request:
-    branches: [main]
+    branches: [main, pre-release]
   workflow_dispatch:
 
 permissions:
@@ -14,6 +14,7 @@ jobs:
   build:
     name: Build ${{ matrix.service }}
     runs-on: ubuntu-latest
+
     strategy:
       matrix:
         service: [backend, frontend]
